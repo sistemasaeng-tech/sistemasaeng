@@ -103,7 +103,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&l
 const cvar = k => `var(${STATUS[k]?.c || '--faint'})`;
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 4000); }
 const SNAP = {serverTimestamps:'estimate'};
-const APP_VER = 87; // aparece no menu do usuário para conferir a atualização
+const APP_VER = 88; // aparece no menu do usuário para conferir a atualização
 
 /* ================= firebase ================= */
 const configOk = firebaseConfig && firebaseConfig.apiKey && !String(firebaseConfig.apiKey).startsWith('COLE');
@@ -548,6 +548,7 @@ function evText(ev){
       const base = ev.acao === 'criou' ? `adicionou a subtarefa ${n} (${fmtShort(ev.noite)}${ev.fim && ev.fim !== ev.noite ? ' a ' + fmtShort(ev.fim) : ''}${ev.avanco ? ` · ${ev.avanco}%` : ''})`
         : ev.acao === 'excluiu' ? `excluiu a subtarefa ${n}`
         : ev.acao === 'avanco' ? `atualizou a subtarefa ${n} de ${esc(ev.de ?? 0)}% para <b>${esc(ev.para)}%</b>`
+        : ev.acao === 'ordem' ? `mudou a ordem das subtarefas: ${n} da posição ${esc(ev.de)} para a <b>${esc(ev.para)}</b>`
         : `editou a subtarefa ${n}${(ev.alt || []).length ? ': ' + ev.alt.map(m => `${esc(m.campo)} ${esc(m.de)} → <b>${esc(m.para)}</b>`).join('; ') : ''}${ev.para != null ? `; executado ${esc(ev.de ?? 0)}% → <b>${esc(ev.para)}%</b>` : ''}`;
       return base + (ev.avPara != null ? ` · avanço da atividade: <b>${esc(ev.avPara)}%</b>` : '') + (ev.perPara ? ` · período: ${esc(ev.perPara)}` : '') + (ev.statusPara ? ` · status: ${st(ev.statusDe)} → ${st(ev.statusPara)}` : ''); }
     case 'avanco': return `atualizou o avanço de ${esc(ev.de ?? 0)}% para <b>${esc(ev.para)}%</b>${ev.statusPara ? ` e o status mudou de ${st(ev.statusDe)} para ${st(ev.statusPara)}` : ''}`;
@@ -768,7 +769,7 @@ async function exportGanttPdf(){
   if (!D.acts.length){ toast('Nenhuma atividade no calendário deste período.'); return; }
   gerandoGt = true; toast('Gerando o PDF do calendário…');
   try {
-    const { gerarGanttPDF } = await import('./relatorio.js?v=87');
+    const { gerarGanttPDF } = await import('./relatorio.js?v=88');
     const Z = {sem:'Semana', qui:'Quinzena', mes:'Mês'};
     const base = ganttCtx(D, S.gt, 'Calendário de atividades', filtrosTxt(), `Calendario_Atividades_${D.ini}_a_${D.fim}${D.ft ? '_' + D.ft : ''}.pdf`, lugarTxt());
     await gerarGanttPDF({...base, partes: ganttPartes(S.gt, null, 'Calendário de atividades', filtrosTxt(), lugarTxt())});
@@ -1461,6 +1462,7 @@ function salvarSubs(id, build, msg){
 function renderSubs(){
   const box = $('dw-sub'), a = all().get(S.openId);
   if (!box) return;
+  if (S.subDrag){ S.subDrag.pend = true; return; } // redesenha ao soltar
   if (!a){ box.innerHTML = ''; return; }
   const subs = subsOf(a), w = canWrite(), hoje = defaultNight();
   if (!subs.length && !w){ box.innerHTML = ''; return; }
@@ -1485,19 +1487,22 @@ function renderSubs(){
       <div class="sub-f-a">${s.id ? `<button type="button" class="btn ghost sub-del" data-sub-del="${esc(s.id)}">${S.subDel === s.id ? 'Confirmar exclusão' : 'Excluir'}</button>` : ''}<span class="sp"></span>
         <button type="button" class="btn ghost" data-sub-cancel>Cancelar</button><button type="submit" class="btn pri">${s.id ? 'Salvar' : 'Adicionar'}</button></div>
     </form>`;
+  const mover = w && subs.length > 1 && !S.subEd;
   const row = (s, i) => { const st = subSt(s), v = subVenc(s, hoje), av = Number(s.avanco) || 0, d = subDur(s);
-    return `<div class="sub-row ${st}${v ? ' venc' : ''}">
+    return `<div class="sub-row ${st}${v ? ' venc' : ''}" data-sub-id="${esc(s.id)}">
+      ${mover ? `<button type="button" class="sub-mv" data-sub-mv="${esc(s.id)}" aria-label="Mover ${esc(s.titulo)} (arraste, ou use as setas ↑ ↓)" title="Arraste para mudar a ordem"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></button>` : ''}
       <span class="sub-i">${i + 1}</span>
       ${w ? `<button type="button" class="sub-ck" data-sub-ck="${esc(s.id)}" aria-pressed="${st === 'concluida'}" aria-label="${st === 'concluida' ? 'Reabrir' : 'Concluir'} ${esc(s.titulo)}" title="${st === 'concluida' ? 'Reabrir' : 'Marcar como concluída (100%)'}">${ICK}</button>` : `<span class="sub-ck ro" aria-hidden="true">${st === 'concluida' ? ICK : ''}</span>`}
       <div class="sub-tx"><b>${esc(s.titulo)}</b><span>${fmtShort(s.noite)}${(s.fim || s.noite) !== s.noite ? ' → ' + fmtShort(s.fim) : ''} · ${d} ${d === 1 ? 'dia' : 'dias'}${v ? ' · <em>vencida</em>' : ''}</span>${subPrev(s) ? `<span class="sub-prev-tx">Nova previsão: ${fmtShort(s.prevIni)}${s.prevFim !== s.prevIni ? ' → ' + fmtShort(s.prevFim) : ''}</span>` : ''}</div>
       <div class="sub-av"><b>${av ? av + '%' : ''}</b><span class="prog"><i style="width:${av}%"></i></span></div>
       ${w ? `<button type="button" class="sub-ed" data-sub-ed="${esc(s.id)}" aria-label="Editar ${esc(s.titulo)}" title="Editar">${IED}</button>` : ''}
     </div>`; };
-  box.innerHTML = `<div class="sub-h"><span class="lbl">Subtarefas</span>${subs.length ? `<span class="sub-n">${done} de ${subs.length} ${subs.length === 1 ? 'concluída' : 'concluídas'}</span>` : ''}<span class="sp"></span>${w && S.subEd !== 'novo' ? '<button type="button" class="link-btn" data-sub-add>+ Adicionar</button>' : ''}</div>
-    ${subs.length ? `<div class="sub-list">${subs.map((s, i) => S.subEd === s.id ? form(s) : row(s, i)).join('')}</div>` : (w && S.subEd !== 'novo' ? '<p class="sub-vz">Divida a atividade em etapas, cada uma com início, término e % executado. O período e o avanço da atividade passam a ser calculados pelas subtarefas.</p>' : '')}
+  box.innerHTML = `<div class="sub-h"><span class="lbl">Subtarefas</span>${subs.length ? `<span class="sub-n">${done} de ${subs.length} ${subs.length === 1 ? 'concluída' : 'concluídas'}</span>` : ''}<span class="sp"></span>${w && S.subEd !== 'novo' ? '<button type="button" class="link-btn" data-sub-add>+ Adicionar</button>' : ''}</div>${mover ? '<p class="sub-dica">Arraste pela alça ⋮⋮ para mudar a ordem das subtarefas.</p>' : ''}
+    ${subs.length ? `<div class="sub-list${mover ? ' mv' : ''}">${subs.map((s, i) => S.subEd === s.id ? form(s) : row(s, i)).join('')}</div>` : (w && S.subEd !== 'novo' ? '<p class="sub-vz">Divida a atividade em etapas, cada uma com início, término e % executado. O período e o avanço da atividade passam a ser calculados pelas subtarefas.</p>' : '')}
     ${S.subEd === 'novo' ? form({noite: ult, fim: ult}) : ''}
     ${subs.length ? '<p class="sub-nota">Período e avanço da atividade calculados pelas subtarefas (avanço ponderado pela duração).</p>' : ''}`;
   const f = box.querySelector('.sub-form input[name=titulo]'); if (f && document.activeElement?.closest?.('#dw-sub') == null && S.subFoco){ S.subFoco = false; f.focus(); }
+  if (S.subFocoMv && Date.now() < S.subFocoMv.ate){ const hm = box.querySelector(`[data-sub-mv="${CSS.escape(S.subFocoMv.id)}"]`); if (hm) hm.focus(); }
 }
 document.addEventListener('click', e => {
   const t = e.target; if (!t.closest || !t.closest('#dw-sub')) return;
@@ -1513,6 +1518,58 @@ document.addEventListener('click', e => {
         const de = Number(s.avanco) || 0, para = de >= 100 ? (Number(s.avAnt) || 0) : 100;
         if (para === 100) s.avAnt = de; else delete s.avAnt; s.avanco = para;
         return {lista, ev:{acao:'avanco', nome:s.titulo, de, para}}; }, 'Subtarefa atualizada.'); } }
+});
+// reordenar subtarefas: arrastar pela alça (mouse ou toque) ou setas ↑ ↓ no teclado
+function salvarOrdemSubs(ids, movido){
+  salvarSubs(S.openId, cur => {
+    const atual = subsOf(cur), por = new Map(atual.map(z => [z.id, z]));
+    if (ids.length !== atual.length || ids.some(x => !por.has(x))) { renderSubs(); return null; }
+    if (ids.every((x, i) => atual[i].id === x)) return null;
+    const lista = ids.map(x => ({...por.get(x)})), s = por.get(movido);
+    return {lista, ev:{acao:'ordem', nome: s ? s.titulo : '', de: atual.findIndex(z => z.id === movido) + 1, para: ids.indexOf(movido) + 1}};
+  }, 'Ordem das subtarefas salva.');
+}
+document.addEventListener('pointerdown', e => {
+  const h = e.target.closest && e.target.closest('[data-sub-mv]'); if (!h || e.button > 0) return;
+  const row = h.closest('.sub-row'), list = row && row.parentElement; if (!list) return;
+  e.preventDefault();
+  const scroller = list.closest('.dw-scroll') || document.scrollingElement;
+  const r0 = row.getBoundingClientRect();
+  S.subDrag = {row, list, id: h.dataset.subMv, y0: e.clientY, top0: r0.top, antes: [...list.querySelectorAll('.sub-row')].map(x => x.dataset.subId), scroller, pid: e.pointerId};
+  try { h.setPointerCapture(e.pointerId); } catch {}
+  row.classList.add('arrastando'); list.classList.add('arrastando');
+});
+document.addEventListener('pointermove', e => {
+  const D = S.subDrag; if (!D || e.pointerId !== D.pid) return;
+  e.preventDefault();
+  const rows = [...D.list.querySelectorAll('.sub-row')].filter(x => x !== D.row);
+  let alvo = null;
+  for (const x of rows){ const r = x.getBoundingClientRect(); if (e.clientY < r.top + r.height / 2){ alvo = x; break; } }
+  if (alvo !== D.row.nextElementSibling || (!alvo && D.row !== D.list.lastElementChild)) D.list.insertBefore(D.row, alvo);
+  const r = D.row.getBoundingClientRect();
+  const curT = parseFloat(D.row.style.transform.slice(11)) || 0; // posição da linha sem o deslocamento atual
+  D.row.style.transform = `translateY(${Math.round(e.clientY - D.y0 - (r.top - curT - D.top0))}px)`;
+  // rolagem automática perto das bordas
+  const sc = D.scroller, sr = sc === document.scrollingElement ? {top:0, bottom:innerHeight} : sc.getBoundingClientRect();
+  if (e.clientY < sr.top + 48) sc.scrollTop -= 12; else if (e.clientY > sr.bottom - 48) sc.scrollTop += 12;
+}, {passive:false});
+function fimArraste(e){
+  const D = S.subDrag; if (!D || (e && e.pointerId !== D.pid)) return;
+  S.subDrag = null;
+  D.row.classList.remove('arrastando'); D.list.classList.remove('arrastando'); D.row.style.transform = '';
+  const ids = [...D.list.querySelectorAll('.sub-row')].map(x => x.dataset.subId);
+  [...D.list.querySelectorAll('.sub-row .sub-i')].forEach((x, i) => { x.textContent = i + 1; });
+  if (ids.join() !== D.antes.join()) salvarOrdemSubs(ids, D.id); else if (D.pend) renderSubs();
+}
+document.addEventListener('pointerup', fimArraste);
+document.addEventListener('pointercancel', fimArraste);
+document.addEventListener('keydown', e => {
+  const h = e.target.closest && e.target.closest('[data-sub-mv]'); if (!h || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  e.preventDefault();
+  const a = all().get(S.openId), ids = subsOf(a).map(z => z.id), i = ids.indexOf(h.dataset.subMv), j = i + (e.key === 'ArrowUp' ? -1 : 1);
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]]; S.subFocoMv = {id: h.dataset.subMv, ate: Date.now() + 2000};
+  salvarOrdemSubs(ids, h.dataset.subMv);
 });
 document.addEventListener('submit', e => {
   const f = e.target.closest && e.target.closest('form[data-sub-form]'); if (!f) return;
@@ -1955,7 +2012,7 @@ async function exportAtividadePdf(){
     const fs = [...(S.dwFotos || [])].sort(ordFotos);
     const ficha = await fichaCtx(a, fs, [...S.dwHist], 1600);
     const now = new Date(), hoje = defaultNight(), arquivo = `Atividade_${slugArq(a.titulo, 50) || 'atividade'}_${hoje}.pdf`;
-    const { gerarAtividadePDF } = await import('./relatorio.js?v=87');
+    const { gerarAtividadePDF } = await import('./relatorio.js?v=88');
     await gerarAtividadePDF({...ficha, logoUrl: 'logo-saeng.png', arquivo,
       emitidoEm: `${pad(now.getDate())}/${pad(now.getMonth()+1)}/${now.getFullYear()} às ${pad(now.getHours())}:${pad(now.getMinutes())}`, emitidoPor: S.perfil?.nome || 'Usuário'});
     toast('PDF da atividade gerado.');
@@ -2102,7 +2159,7 @@ async function exportLocalCalPdf(){
   gerandoGt = true; toast('Gerando o PDF do calendário…');
   try {
     const arquivo = `Calendario_${slugArq(m.nome, 50) || 'local'}_${D.ini}_a_${D.fim}.pdf`;
-    const { gerarGanttPDF } = await import('./relatorio.js?v=87');
+    const { gerarGanttPDF } = await import('./relatorio.js?v=88');
     await gerarGanttPDF({...ganttCtx(D, S.lgt, 'Calendário de atividades', '', arquivo, m.nome), partes: ganttPartes(S.lgt, acts, 'Calendário de atividades', '', m.nome)});
     toast('PDF do calendário gerado.');
     logExport('calendario', {arquivo, qtd: D.acts.length, periodo: `${m.tipo} ${m.nome} · ${fmtShort(D.ini)} a ${fmtShort(D.fim)}/${D.fim.slice(0, 4)}`.slice(0, 200)});
@@ -2176,7 +2233,7 @@ async function gerarPdfLocal(k, op, prog){
     }
   }
   prog('Montando o PDF…');
-  const { gerarLocalPDF } = await import('./relatorio.js?v=87');
+  const { gerarLocalPDF } = await import('./relatorio.js?v=88');
   await gerarLocalPDF({
     tipo: m.tipo, nome: m.nome, sub: m.sub, tituloCapa: k[0] === 'e' ? 'Relatório da etiqueta' : 'Relatório do local',
     escopo: `${lista.length} ${lista.length === 1 ? 'atividade' : 'atividades'} · ${op.enc ? 'em aberto, concluídas e canceladas' : 'somente em aberto'} · situação em ${fmtShort(hoje)}/${hoje.slice(0, 4)}`,
@@ -2549,7 +2606,7 @@ function openCronograma(opts = {}){
     const now = new Date(), hojeBR = `${pad(now.getDate())}/${pad(now.getMonth()+1)}/${now.getFullYear()}`;
     const btn = $('cf').querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Gerando…';
     try {
-      const { gerarCronogramaXLSX } = await import('./cronograma.js?v=87');
+      const { gerarCronogramaXLSX } = await import('./cronograma.js?v=88');
       const tipoC = nDias === 15 ? 'CRONOGRAMA QUINZENAL' : nDias === 7 ? 'CRONOGRAMA SEMANAL' : 'CRONOGRAMA';
       const r = await gerarCronogramaXLSX({
         inicio: ini, nDias, grupos, emitidoPor: S.perfil?.nome || '',
@@ -2847,7 +2904,7 @@ async function exportPdf(){
   if (!acts.length){ toast(filtrosTxt() ? 'Nenhuma atividade em aberto com esses filtros.' : 'Não há atividades em aberto para o relatório.'); return; }
   gerandoPdf = true; toast('Gerando o relatório…');
   try {
-    const { gerarRelatorioPDF } = await import('./relatorio.js?v=87');
+    const { gerarRelatorioPDF } = await import('./relatorio.js?v=88');
     const now = new Date(), hoje = defaultNight();
     await gerarRelatorioPDF({
       acts, hoje, hojeLabel: fmtShort(hoje) + '/' + hoje.slice(0,4),
